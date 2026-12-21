@@ -25,13 +25,13 @@ find_package(DCMTK CONFIG REQUIRED)
 set(CMAKE_AUTOMOC ON)
 
 add_executable(DICOMHeaderViewer
-    src/main.cpp
+    
     src/DicomHeaderReader.h
     src/DicomHeaderReader.cpp
     src/DicomHeaderEntry.h
     src/DicomImageView.h
     src/DicomImageView.cpp
-  "src/DicomVoiLut.h" "src/DicomVoiLutDecoder.h" "src/DicomVoiLutDecoder.cpp")
+  "src/DicomVoiLut.h" "src/DicomVoiLutDecoder.h" "src/DicomVoiLutDecoder.cpp" "src/DicomStudy.h" "src/DicomSeries.h" "src/DicomSeriesReader.h" "src/DicomSeriesReader.cpp" "src/main.cpp" "src/DicomImageInfo.h")
 
 target_link_libraries(DICOMHeaderViewer
     PRIVATE
