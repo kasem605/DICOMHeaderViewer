@@ -13,7 +13,7 @@ int main(int argc, char* argv[])
 
 	QString errorMessage;
 
-	QString directoryPath = "D:/RSNA knee abnormality detection 2026/test_series";
+	QString directoryPath = "D:/RSNA knee abnormality detection 2026/test_series/1.2.826.0.1.3680043.8.498.10062861783145312629332250977456991776/1.2.826.0.1.3680043.8.498.10543708582570884867685900269888836671";
 
 	qDebug() << "Starting DICOM directory scan ...";
 	qDebug() << "Directory:" << directoryPath;

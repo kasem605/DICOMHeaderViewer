@@ -19,6 +19,18 @@ class DicomSeries
 
 	unsigned int numberOfImages = 0;
 
+	double averageSliceSpacing = 0.0;
+	double minimumSliceSpacing = 0.0;
+	double maximumSliceSpacing = 0.0;
+
+	bool hasConsistentSliceSpacing = true;
+
+	bool hasDuplicateSlices = false;
+
+	bool hasMissingGeometry = false;
+
+	bool hasConsistentOrientation = true;
+
 	std::vector<QString> imageFilePaths;
 	std::vector<DicomImageInfo> images;
 };
