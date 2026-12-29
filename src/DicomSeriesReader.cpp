@@ -12,6 +12,23 @@
 #include <map>
 #include <algorithm>
 
+#include <array>
+
+#include "DicomImageView.h"
+
+#include <cmath>
+
+std::array<double, 3> CrossProduct(const std::array<double, 3>& a, const std::array<double, 3>& b)
+{
+	return {
+		a[1] * b[2] - a[2] * b[1],
+		a[2] * b[0] - a[0] * b[2],
+		a[0] * b[1] - a[1] * b[0]
+	};
+}
+
+
+
 bool DicomSeriesReader::ScanDirectory(const QString& directoryPath, std::vector<DicomStudy>& studies, QString& errorMessage)
 {
 	studies.clear();
@@ -266,5 +283,249 @@ bool DicomSeriesReader::ScanDirectory(const QString& directoryPath, std::vector<
 		seriesIterator->images.push_back(std::move(imageInfo));
 		seriesIterator->numberOfImages = static_cast<unsigned int>(seriesIterator->images.size());
 	}
+
+	for (DicomStudy& study : studies)
+	{
+		for (DicomSeries& series : study.series)
+		{
+			series.hasMissingGeometry = false;
+
+			if (series.images.empty())
+			{
+				continue;
+			}
+
+			const DicomImageInfo& firstImage = series.images.front();
+
+			if (!firstImage.hasImagePosition || !firstImage.hasImageOrientation)	
+			{
+				series.hasMissingGeometry = true;
+
+				qDebug() << "First image missing geometry information: " << firstImage.filePath;
+				continue;
+			}
+
+			std::array<double, 3> firstDirection = {
+				firstImage.imageOrientation[0],
+				firstImage.imageOrientation[1],
+				firstImage.imageOrientation[2]
+			};
+
+			std::array<double, 3> secondDirection = {
+				firstImage.imageOrientation[3],
+				firstImage.imageOrientation[4],
+				firstImage.imageOrientation[5]
+			};
+
+			for (const DicomImageInfo& image : series.images)
+			{
+				if (!image.hasImageOrientation)
+				{
+					continue;
+				}
+
+				for (int i = 0; i < 6; ++i)
+				{
+					if (std::abs(image.imageOrientation[i] - firstImage.imageOrientation[i]) > 1e-3)
+					{
+						series.hasConsistentOrientation = false;
+
+						qDebug() << "Inconsistent image orientation for series: " << series.seriesNumber << "Image:" << image.filePath << "Orientation component"  << i;
+
+						break;
+					}
+				}
+			}
+
+			double firstDirectionLength = std::sqrt(
+				firstDirection[0] * firstDirection[0] +
+				firstDirection[1] * firstDirection[1] +
+				firstDirection[2] * firstDirection[2]
+			);
+
+			double secondDirectionLength = std::sqrt(
+				secondDirection[0] * secondDirection[0] +
+				secondDirection[1] * secondDirection[1] +
+				secondDirection[2] * secondDirection[2]
+			);
+
+			if (firstDirectionLength < 1e-8 || secondDirectionLength < 1e-8)
+			{
+				series.hasMissingGeometry = true;
+				series.hasConsistentOrientation = false;
+
+				qDebug() << "Invalid image orientation vectors for series: " << series.seriesNumber;
+
+				continue;
+			}
+
+			double orientationDotProduct = std::sqrt(
+				firstDirection[0] * firstDirection[0] +
+				firstDirection[1] * firstDirection[1] +
+				firstDirection[2] * firstDirection[2] 
+
+			);
+
+			if(std::abs(orientationDotProduct) < 1e-3)
+			{
+				series.hasMissingGeometry = true;
+
+				qDebug() << "Invalid orientation dot product for series: " << series.seriesNumber << "Dot product:" << orientationDotProduct;
+
+				continue;
+			}
+
+			std::array<double, 3> sliceNormal = CrossProduct(firstDirection, secondDirection);
+
+
+
+			double normalLength = std::sqrt(
+				sliceNormal[0] * sliceNormal[0] +
+				sliceNormal[1] * sliceNormal[1] +
+				sliceNormal[2] * sliceNormal[2]
+			);
+
+			if (normalLength < 1e-8)
+			{
+				continue;
+			}
+
+			for (DicomImageInfo& image : series.images)
+			{
+				if (!image.hasImagePosition || !image.hasImageOrientation)
+				{
+					series.hasMissingGeometry = true;
+
+					qDebug() << "Image missing geometry information: " << image.filePath << "Position available:" << image.hasImagePosition << "Orientation available:" << image.hasImageOrientation;
+
+					continue;
+				}
+
+				image.slicePosition =
+					image.imagePosition[0] * sliceNormal[0] +
+					image.imagePosition[1] * sliceNormal[1] +
+					image.imagePosition[2] * sliceNormal[2];
+			}
+
+			qDebug() << "Series" << series.seriesNumber
+				<< "Images:" << series.images.size();
+
+			for (const DicomImageInfo& image : series.images)
+			{
+				qDebug() << "Instance:" << image.instanceNumber
+					<< "Slice Position:" << image.slicePosition;
+			}
+
+			// Sort images by anatomical slice position
+
+			std::sort(
+				series.images.begin(),
+				series.images.end(),
+				[](const DicomImageInfo& a, const DicomImageInfo& b)
+				{
+					return a.slicePosition < b.slicePosition;
+				}
+			);
+
+			//rebuild file paths in the same order
+			series.imageFilePaths.clear();
+
+			for (const DicomImageInfo& image : series.images)
+			{
+				series.imageFilePaths.push_back(image.filePath);
+			}
+
+			qDebug() << "\nSorted Series:" << series.seriesNumber;
+
+			for (const DicomImageInfo& image : series.images)
+			{
+				qDebug() << "Instance:" << image.instanceNumber
+					<< "Slice position:" << image.slicePosition;
+			}
+
+			qDebug() << "\nSlice spacing" << series.seriesNumber;
+
+			double totalSpacing = 0.0;
+			double minimumSpacing = 0.0;
+			double maximumSpacing = 0.0;
+			bool firstSpacing = true;
+
+			series.hasDuplicateSlices = false;
+
+			for (size_t i = 1; i < series.images.size(); ++i)
+			{
+				double spacing = series.images[i].slicePosition - series.images[i - 1].slicePosition;
+
+				if (firstSpacing)
+				{
+					minimumSpacing = spacing;
+					maximumSpacing = spacing;
+					firstSpacing = false;
+				}
+				else
+				{
+					if (spacing < minimumSpacing)
+					{
+						minimumSpacing = spacing;
+					}
+					if (spacing > maximumSpacing)
+					{
+						maximumSpacing = spacing;
+					}
+				}
+
+				totalSpacing += spacing;
+
+				if (std::abs(spacing) < 0.001)
+				{
+					series.hasDuplicateSlices = true;
+
+					qDebug() << "Duplicate slice detected between instances"
+						<< series.images[i - 1].instanceNumber
+						<< "and"
+						<< series.images[i].instanceNumber;
+				}
+
+				qDebug() << "Between instances"
+					<< series.images[i - 1].instanceNumber
+					<< "and"
+					<< series.images[i].instanceNumber
+					<< ":" << spacing << "mm";
+			}
+
+			if (!firstSpacing)
+			{
+				series.averageSliceSpacing = totalSpacing / (series.images.size() - 1);
+
+				series.minimumSliceSpacing = minimumSpacing;
+				series.maximumSliceSpacing = maximumSpacing;
+			}
+
+			series.hasConsistentSliceSpacing = true;
+
+			for (size_t i = 1; i < series.images.size(); ++i)
+			{
+				double spacing = series.images[i].slicePosition - series.images[i - 1].slicePosition;
+
+				double tolerance = series.averageSliceSpacing * 0.05; // 1% tolerance
+
+				if (std::abs(spacing - series.averageSliceSpacing) > tolerance)
+				{
+					series.hasConsistentSliceSpacing = false;
+					break;
+				}
+			}
+
+			qDebug() << "series:" << series.seriesNumber
+				<< "Average slice spacing:" << series.averageSliceSpacing << "mm"
+				<< "Minimum slice spacing:" << series.minimumSliceSpacing << "mm"
+				<< "Maximum slice spacing:" << series.maximumSliceSpacing << "mm";
+
+			qDebug() << "Consistent slice spacing:" << series.hasConsistentSliceSpacing;
+			qDebug() << "Duplicate slices detected:" << series.hasDuplicateSlices;
+			qDebug() << "Missing geometry information:" << series.hasMissingGeometry;
+			qDebug() << "Consistent orientation:" << series.hasConsistentOrientation;
+		}
+	}
 	return true;
-};
+}; 
